@@ -31,4 +31,11 @@ bool type2_ndef_replace_text_uri(
     bool https,
     bool poster);
 
+bool type2_ndef_replace_vcard(
+    uint8_t* data,
+    size_t size,
+    const char* name,
+    const char* phone,
+    const char* email);
+
 #endif

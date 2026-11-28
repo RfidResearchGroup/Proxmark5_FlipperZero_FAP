@@ -131,7 +131,8 @@ static bool fmps_cxt_custom_event_callback(void* context, uint32_t event) {
     case OperateWriteNtag21x:
     case OperateWriteNtag21xUrl:
     case OperateWriteNtag21xTextAndUrl:
-    case OperateWriteNtag21xSmartPoster: {
+    case OperateWriteNtag21xSmartPoster:
+    case OperateWriteNtag21xVCard: {
         const uint8_t* data =
             simple_reader_page_live_data(app->simple_reader_page, &simple_reader_ntag21x);
         if(data) {
@@ -140,6 +141,7 @@ static bool fmps_cxt_custom_event_callback(void* context, uint32_t event) {
                 Ntag21xWriteUrl,
                 Ntag21xWriteTextAndUrl,
                 Ntag21xWriteSmartPoster,
+                Ntag21xWriteVCard,
             };
             Ntag21xWriteFormat format = formats[event - OperateWriteNtag21x];
             ntag21x_write_page_edit(app->ntag21x_write, (const Ntag21xPages*)data, format);
@@ -359,6 +361,8 @@ Proxmark5App* proxmark5_app_alloc() {
         OperateWriteNtag21xSmartPoster,
         fmps_cxt_menu_selected,
         app);
+    submenu_add_item(
+        app->ntag21x_actions, "Write vCard", OperateWriteNtag21xVCard, fmps_cxt_menu_selected, app);
     View* actions = submenu_get_view(app->ntag21x_actions);
     view_set_previous_callback(actions, reader_details_previous_callback);
     view_dispatcher_add_view(app->view_dispatcher, Ntag21xActionsViewId, actions);
