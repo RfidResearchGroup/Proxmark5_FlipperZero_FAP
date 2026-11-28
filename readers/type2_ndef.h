@@ -28,6 +28,7 @@ bool type2_ndef_replace_text_uri(
     size_t size,
     const char* text,
     const char* address,
-    bool https);
+    bool https,
+    bool poster);
 
 #endif
