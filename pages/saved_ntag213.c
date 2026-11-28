@@ -1,6 +1,7 @@
 #include <dialogs/dialogs.h>
 #include <furi.h>
 #include <flipper_format/flipper_format.h>
+#include <proxmark5_icons.h>
 #include <storage/storage.h>
 #include <string.h>
 #include "saved_ntag213.h"
@@ -167,7 +168,8 @@ bool saved_ntag21x_browse(Ntag21xPages* pages, bool native) {
     bool loaded = false;
     if(dir) {
         DialogsFileBrowserOptions options;
-        dialog_file_browser_set_basic_options(&options, native ? ".nfc" : DUMP_EXT, NULL);
+        dialog_file_browser_set_basic_options(
+            &options, native ? ".nfc" : DUMP_EXT, &I_pm5_tag_file_10px);
         options.base_path = furi_string_get_cstr(dir);
         options.hide_ext = true;
 
