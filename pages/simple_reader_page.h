@@ -8,7 +8,12 @@ typedef struct SimpleReaderPage SimpleReaderPage;
 
 typedef void (*SimpleReaderDetailsCallback)(void* context);
 
-SimpleReaderPage* simple_reader_page_create(SimpleReaderDetailsCallback on_details, void* context);
+SimpleReaderPage* simple_reader_page_create(
+    SimpleReaderDetailsCallback on_details,
+    SimpleReaderDetailsCallback on_actions,
+    void* context);
+// UI thread only. Valid until the reader restarts or stops.
+const uint8_t* simple_reader_page_live_data(SimpleReaderPage* page, const SimpleReader* reader);
 bool simple_reader_page_format_details(SimpleReaderPage* page, FuriString* text);
 // Takes ownership of data.
 void simple_reader_page_show_saved(
