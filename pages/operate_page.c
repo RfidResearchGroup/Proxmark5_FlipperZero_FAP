@@ -46,12 +46,28 @@ OperatePage* operate_page_create(SubmenuItemCallback callback, void* context) {
         context);
     submenu_add_item(
         operate_page->hardware_submenu, "PM5 Report", OperateOpenReport, callback, context);
+    submenu_add_item(
+        operate_page->hardware_submenu, "HF", OperateOpenHardwareHf, callback, context);
+    submenu_add_item(
+        operate_page->hardware_submenu, "LF Sampling", OperateLfFrequency, callback, context);
+
+    operate_page->hardware_hf_submenu = submenu_alloc();
+    submenu_set_header(operate_page->hardware_hf_submenu, "HF");
+    submenu_add_item(
+        operate_page->hardware_hf_submenu,
+        "14A RX Threshold",
+        OperateHfRxThreshold,
+        callback,
+        context);
+    submenu_add_item(
+        operate_page->hardware_hf_submenu, "14A Read Test", OperateHfReadTest, callback, context);
     return operate_page;
 }
 
 void operate_page_free(OperatePage* operate_page) {
     submenu_free(operate_page->capture_submenu);
     submenu_free(operate_page->saved_submenu);
+    submenu_free(operate_page->hardware_hf_submenu);
     submenu_free(operate_page->hardware_submenu);
     submenu_free(operate_page->submenu);
     free(operate_page);
