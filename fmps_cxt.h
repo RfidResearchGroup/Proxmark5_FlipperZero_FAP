@@ -16,6 +16,7 @@
 #include "pages/antenna_check_page.h"
 #include "pages/bwm_power_page.h"
 #include "pages/live_voltage_page.h"
+#include "pages/hardware_rf_page.h"
 #include "pages/simple_reader_page.h"
 #include "pages/waveform_page.h"
 
@@ -34,6 +35,8 @@ typedef enum {
     LiveVoltagePageViewId,
     BwmPowerViewId,
     HardwareMenuViewId,
+    HardwareHfMenuViewId,
+    HardwareRfViewId,
     SavedMenuViewId,
     CaptureMenuViewId,
     SavedTagReadViewId,
@@ -55,6 +58,7 @@ typedef struct {
     AntennaCheckPage* antenna_check_page;
     LiveVoltagePage* live_voltage_page;
     BwmPowerPage* bwm_power;
+    HardwareRfPage* hardware_rf_page;
     SimpleReaderPage* simple_reader_page;
     WaveformPage* waveform_page;
     TextBox* saved_tag_view;
