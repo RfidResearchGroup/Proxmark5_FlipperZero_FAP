@@ -21,6 +21,8 @@ typedef enum {
     OperateOpenBwmPower,
     OperateOpenLiveVoltage,
     OperateOpenReport,
+    OperateCaptureHfTrace,
+    OperateBrowseHfTrace,
     OperateSimpleReaderFirst,
 } OperateAction;
 
