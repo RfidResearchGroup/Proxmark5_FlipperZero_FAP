@@ -1,7 +1,7 @@
 #include <furi.h>
 #include <nfc/helpers/iso14443_crc.h>
-#include "../pages/saved_ntag213.h"
-#include "ntag213.h"
+#include "../pages/saved_ntag21x.h"
+#include "ntag21x.h"
 #include "proxmark5_frame.h"
 #include "simple_readers.h"
 #include "type2_ndef.h"

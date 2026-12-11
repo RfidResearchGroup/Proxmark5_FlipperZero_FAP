@@ -4,7 +4,7 @@
 #include "fmps_cxt.h"
 #include "proxmark5_com.h"
 #include "pages/saved_em4100.h"
-#include "pages/saved_ntag213.h"
+#include "pages/saved_ntag21x.h"
 #include "pages/saved_tag_read.h"
 
 // For GUI:

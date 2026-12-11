@@ -4,7 +4,7 @@
 #include <proxmark5_icons.h>
 #include <storage/storage.h>
 #include <string.h>
-#include "saved_ntag213.h"
+#include "saved_ntag21x.h"
 
 // Keep existing NTAG213 dumps in the same folder.
 #define NTAG_DUMP_DIR APP_DATA_PATH("ntag213")
