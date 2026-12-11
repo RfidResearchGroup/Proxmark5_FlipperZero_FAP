@@ -3,7 +3,7 @@
 #include <gui/elements.h>
 #include <gui/modules/text_input.h>
 #include "../readers/type2_ndef.h"
-#include "ntag213_write_page.h"
+#include "ntag21x_write_page.h"
 
 #define URL_PREVIEW_STEP 12U
 
@@ -334,8 +334,8 @@ static void draw_result(Canvas* canvas, Ntag21xWriteResult result, bool cleanup_
         canvas_draw_str(canvas, 4, 43, "No pages written");
         break;
     case Ntag21xWriteIncomplete:
-        canvas_draw_str(canvas, 4, 31, "Write not verified");
-        canvas_draw_str(canvas, 4, 42, "Tag may have changed");
+        canvas_draw_str(canvas, 4, 31, "Write failed");
+        canvas_draw_str(canvas, 4, 42, "Try again");
         break;
     }
     if(!cleanup_ok) canvas_draw_str(canvas, 4, 53, "Field off unconfirmed");

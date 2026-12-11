@@ -2,7 +2,7 @@
 #define NTAG21X_WRITE_PAGE_H
 
 #include <gui/view.h>
-#include "../readers/ntag213.h"
+#include "../readers/ntag21x.h"
 
 typedef struct Ntag21xWritePage Ntag21xWritePage;
 typedef void (*Ntag21xWritePageCallback)(void* context);
