@@ -18,7 +18,7 @@
 #include "pages/live_voltage_page.h"
 #include "pages/simple_reader_page.h"
 #include "pages/waveform_page.h"
-#include "pages/ntag213_write_page.h"
+#include "pages/ntag21x_write_page.h"
 
 typedef enum {
     // The main page of the app, showing the connection status and some basic info
