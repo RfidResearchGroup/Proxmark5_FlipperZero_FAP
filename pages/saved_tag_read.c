@@ -5,6 +5,7 @@
 #include <storage/storage.h>
 #include "saved_file_browser.h"
 #include "saved_tag_read.h"
+#include "saved_em4100.h"
 #include "paxton.h"
 
 #define TAG_READ_DIR         APP_DATA_PATH("tag-reads")
@@ -136,10 +137,10 @@ static bool read_tag(Storage* storage, const char* path, SavedTagRead* tag) {
     return loaded;
 }
 
-void saved_tag_read_save(const SavedTagRead* tag) {
-    Storage* storage = furi_record_open(RECORD_STORAGE);
+// Write the tag record to a new file. Returns true on success and fills `name`
+// with the chosen base filename (no extension).
+static bool tag_store(Storage* storage, const SavedTagRead* tag, FuriString* name) {
     FuriString* dir = tag_directory(storage);
-    FuriString* name = furi_string_alloc();
     bool saved = false;
     if(dir && (tag->type != SavedTagHf14a || uid_length_valid(tag->hf14a.uidlen))) {
         // Name Paxton tokens by their card number; everything else by tag type.
@@ -152,12 +153,29 @@ void saved_tag_read_save(const SavedTagRead* tag) {
                 base = pax_base;
             }
         }
-        storage_get_next_filename(
-            storage, furi_string_get_cstr(dir), base, TAG_READ_EXT, name, 20);
-        furi_string_cat_printf(dir, "/%s" TAG_READ_EXT, furi_string_get_cstr(name));
-        saved = write_tag(storage, furi_string_get_cstr(dir), tag);
+        // Find a free name: "base", then "base-1", "base-2", ... so a duplicate
+        // suffix reads as a counter rather than extra ID digits.
+        FuriString* path = furi_string_alloc();
+        furi_string_set_str(name, base);
+        furi_string_printf(path, "%s/%s" TAG_READ_EXT, furi_string_get_cstr(dir), base);
+        FileInfo info;
+        for(int n = 1; storage_common_stat(storage, furi_string_get_cstr(path), &info) == FSE_OK;
+            n++) {
+            furi_string_printf(name, "%s-%d", base, n);
+            furi_string_printf(
+                path, "%s/%s-%d" TAG_READ_EXT, furi_string_get_cstr(dir), base, n);
+        }
+        saved = write_tag(storage, furi_string_get_cstr(path), tag);
+        furi_string_free(path);
     }
     if(dir) furi_string_free(dir);
+    return saved;
+}
+
+void saved_tag_read_save(const SavedTagRead* tag) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* name = furi_string_alloc();
+    bool saved = tag_store(storage, tag, name);
     furi_record_close(RECORD_STORAGE);
 
     DialogsApp* dialogs = furi_record_open(RECORD_DIALOGS);
@@ -169,6 +187,37 @@ void saved_tag_read_save(const SavedTagRead* tag) {
         dialog_message_set_buttons(message, NULL, "OK", NULL);
         dialog_message_show(dialogs, message);
         dialog_message_free(message);
+    } else {
+        dialog_message_show_storage_error(dialogs, "Cannot save tag read");
+    }
+    furi_record_close(RECORD_DIALOGS);
+    furi_string_free(name);
+}
+
+void saved_tag_read_save_with_em(
+    const SavedTagRead* tag,
+    const uint8_t* em_id,
+    const char* em_base) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    FuriString* name = furi_string_alloc();
+    bool saved = tag_store(storage, tag, name);
+    furi_record_close(RECORD_STORAGE);
+
+    bool em_saved = saved && saved_em4100_store_as(em_id, em_base);
+
+    DialogsApp* dialogs = furi_record_open(RECORD_DIALOGS);
+    if(saved) {
+        FuriString* body = furi_string_alloc_printf(
+            "Saved as Hitag2\n%s\n%s",
+            em_saved ? "and EM4100" : "EM4100 failed",
+            furi_string_get_cstr(name));
+        DialogMessage* message = dialog_message_alloc();
+        dialog_message_set_text(
+            message, furi_string_get_cstr(body), 64, 30, AlignCenter, AlignCenter);
+        dialog_message_set_buttons(message, NULL, "OK", NULL);
+        dialog_message_show(dialogs, message);
+        dialog_message_free(message);
+        furi_string_free(body);
     } else {
         dialog_message_show_storage_error(dialogs, "Cannot save tag read");
     }
@@ -207,7 +256,17 @@ static void format_tag(FuriString* text, const SavedTagRead* tag) {
                         paxton_kind_str(card.kind));
                 }
                 if(paxton_has_em(&card)) {
-                    furi_string_cat_printf(text, "\nEM4102: %010lX", (unsigned long)card.em);
+                    // Show the covert downgrade ID actually written to the key.
+                    uint8_t em[5];
+                    paxton_em4102(tag->hitag2.blocks + 16, em);
+                    furi_string_cat_printf(
+                        text,
+                        "\nEM4100: %02X%02X%02X%02X%02X",
+                        em[0],
+                        em[1],
+                        em[2],
+                        em[3],
+                        em[4]);
                 }
             }
             for(size_t i = 0; i < SAVED_HITAG2_BLOCKS; ++i) {

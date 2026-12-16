@@ -154,3 +154,45 @@ const char* paxton_ff_str(uint8_t ff) {
         return "unk";
     }
 }
+
+void paxton_em4102(const uint8_t* pages47, uint8_t out[5]) {
+    uint32_t p4 = pax_be32(pages47);
+    uint32_t p5 = pax_be32(pages47 + PAX_BLOCK);
+    uint32_t p6 = pax_be32(pages47 + 2 * PAX_BLOCK);
+    uint32_t p7 = pax_be32(pages47 + 3 * PAX_BLOCK);
+
+    // Each digit is a 4-bit nibble pulled from a fixed bit offset of a page.
+    // Page 7 bit 13 selects the layout (see natmchugh's converter).
+    uint8_t d[8];
+    if(((p7 >> 13) & 1u) == 1u) {
+        // Older layout: all digits from pages 4 and 5.
+        d[0] = (p4 >> 27) & 0xF;
+        d[1] = (p4 >> 22) & 0xF;
+        d[2] = (p4 >> 17) & 0xF;
+        d[3] = (p4 >> 12) & 0xF;
+        d[4] = (p4 >> 7) & 0xF;
+        d[5] = (p4 >> 2) & 0xF;
+        d[6] = (p5 >> 27) & 0xF;
+        d[7] = (p5 >> 22) & 0xF;
+    } else {
+        // Covert layout: digits spread across pages 4, 5 and 6.
+        d[0] = (p5 >> 17) & 0xF;
+        d[1] = (p5 >> 7) & 0xF;
+        d[2] = (p6 >> 27) & 0xF;
+        d[3] = (p6 >> 17) & 0xF;
+        d[4] = (p4 >> 22) & 0xF;
+        d[5] = (p4 >> 12) & 0xF;
+        d[6] = (p4 >> 2) & 0xF;
+        d[7] = (p5 >> 22) & 0xF;
+    }
+
+    uint64_t em = 0;
+    for(uint8_t i = 0; i < 8; i++) {
+        em = (em * 10) + d[i];
+    }
+    out[0] = (uint8_t)((em >> 32) & 0xFF);
+    out[1] = (uint8_t)((em >> 24) & 0xFF);
+    out[2] = (uint8_t)((em >> 16) & 0xFF);
+    out[3] = (uint8_t)((em >> 8) & 0xFF);
+    out[4] = (uint8_t)(em & 0xFF);
+}

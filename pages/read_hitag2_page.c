@@ -12,7 +12,7 @@
 
 #define HITAG2_RECONNECT_ATTEMPTS 3
 #define HITAG2_UID_ATTEMPTS       4
-#define HITAG2_PAGES_ATTEMPTS     5 // Paxton password read couples unreliably; retry
+#define HITAG2_PAGES_ATTEMPTS     3 // Paxton password read couples unreliably; retry
 
 typedef enum {
     ReadHitag2PageStateIdle,
@@ -32,7 +32,10 @@ typedef struct {
     uint8_t blocks[HITAG2_MAX_BYTE_SIZE]; // Hitag2 pages 0-7
     PaxtonCard paxton;
     bool has_paxton; // blocks decoded as a Paxton token
+    bool has_em; // an EM4102 downgrade is available for this token
+    uint8_t em4102[5]; // the covert EM4102 downgrade ID
     bool show_pages; // success screen: show the raw page dump
+    bool saved; // this read has already been saved
 } ReadHitag2PageModel;
 
 struct ReadHitag2Page {
@@ -154,6 +157,9 @@ static int read_hitag2_pages(volatile bool* cancel, uint8_t out[HITAG2_MAX_BYTE_
 
     int result = proxmark5_frame_wait(CMD_LF_HITAG_READER, &response, 2000, cancel);
     if(result != PM3_SUCCESS) {
+        // No reply: the reader can still be looping on the device. Break it, or
+        // it stays busy and wedges the next scan ("no tag found").
+        SendCommandNG(CMD_BREAK_LOOP, NULL, 0);
         return result;
     }
     if(response.status != PM3_SUCCESS) {
@@ -219,8 +225,17 @@ static void read_hitag2_page_draw_callback(Canvas* canvas, void* context) {
             }
             snprintf(line, sizeof(line), "No: %08lu", (unsigned long)c->cn);
             canvas_draw_str(canvas, 4, 36, line);
-            if(paxton_has_em(c)) {
-                snprintf(line, sizeof(line), "EM4102: %010lX", (unsigned long)c->em);
+            if(model->has_em) {
+                const uint8_t* e = model->em4102;
+                snprintf(
+                    line,
+                    sizeof(line),
+                    "EM4100: %02X%02X%02X%02X%02X",
+                    e[0],
+                    e[1],
+                    e[2],
+                    e[3],
+                    e[4]);
             } else {
                 snprintf(line, sizeof(line), "UID: %08lX", (unsigned long)model->uid);
             }
@@ -257,7 +272,9 @@ static void read_hitag2_page_draw_callback(Canvas* canvas, void* context) {
         break;
     }
 
-    elements_button_left(canvas, model->state == ReadHitag2PageStateSuccess ? "Save" : "Back");
+    elements_button_left(
+        canvas,
+        (model->state == ReadHitag2PageStateSuccess && !model->saved) ? "Save" : "Back");
     if(model->state != ReadHitag2PageStateRunning &&
        model->state != ReadHitag2PageStateReconnecting) {
         elements_button_right(canvas, "Scan");
@@ -278,21 +295,40 @@ static bool read_hitag2_page_input_callback(InputEvent* event, void* context) {
     }
 
     ReadHitag2PageModel* model = view_get_model(read_hitag2_page->view);
-    if(event->key == InputKeyLeft && model->state == ReadHitag2PageStateSuccess) {
+    // Save writes the raw Hitag2 dump, plus the EM4100 downgrade key when the
+    // token has one, so a single press stores both the record and an
+    // emulatable 125 kHz tag.
+    if(event->key == InputKeyLeft && model->state == ReadHitag2PageStateSuccess &&
+       !model->saved) {
         SavedTagRead tag = {.type = SavedTagHitag2};
         tag.hitag2.uid = model->uid;
         tag.hitag2.has_blocks = model->has_blocks;
         if(model->has_blocks) {
             memcpy(tag.hitag2.blocks, model->blocks, sizeof(tag.hitag2.blocks));
         }
-        view_commit_model(read_hitag2_page->view, false);
-        saved_tag_read_save(&tag);
+        bool save_em = model->has_em;
+        uint8_t id[5];
+        char em_base[24];
+        if(save_em) {
+            memcpy(id, model->em4102, sizeof(id));
+            // Name the EM4100 key after the Paxton card number so it pairs with
+            // the saved tag dump (both named for the same card number).
+            snprintf(em_base, sizeof(em_base), "Paxton %08lu", (unsigned long)model->paxton.cn);
+        }
+        // Mark saved so the Save button turns into Back until the next scan.
+        model->saved = true;
+        view_commit_model(read_hitag2_page->view, true);
+        if(save_em) {
+            saved_tag_read_save_with_em(&tag, id, em_base);
+        } else {
+            saved_tag_read_save(&tag);
+        }
         return true;
     }
 
-    // OK toggles the raw page view when a dump is available, else scans again.
-    if(event->key == InputKeyOk && model->state == ReadHitag2PageStateSuccess &&
-       model->has_blocks) {
+    // OK or Up/Down toggles the raw page view.
+    if((event->key == InputKeyOk || event->key == InputKeyUp || event->key == InputKeyDown) &&
+       model->state == ReadHitag2PageStateSuccess && model->has_blocks) {
         model->show_pages = !model->show_pages;
         view_commit_model(read_hitag2_page->view, true);
         return true;
@@ -387,8 +423,13 @@ static void read_hitag2_page_scan(ReadHitag2Page* read_hitag2_page) {
         model->has_blocks = has_blocks;
         model->has_paxton = has_paxton;
         model->show_pages = false;
+        model->saved = false;
         if(has_blocks) memcpy(model->blocks, blocks, sizeof(model->blocks));
         if(has_paxton) model->paxton = paxton;
+        model->has_em = has_paxton && paxton_has_em(&paxton);
+        if(model->has_em) {
+            paxton_em4102(blocks + (4 * HITAG_BLOCK_SIZE), model->em4102);
+        }
     } else if(result == PM3_EOPABORTED) {
         model->state = ReadHitag2PageStateIdle;
     } else if(result == PM3_ENOTTY) {
@@ -436,7 +477,9 @@ ReadHitag2Page*
     model->uid = 0;
     model->has_blocks = false;
     model->has_paxton = false;
+    model->has_em = false;
     model->show_pages = false;
+    model->saved = false;
     // Required: with a locking model, view_get_model() holds the mutex until commit.
     view_commit_model(read_hitag2_page->view, false);
 
@@ -507,7 +550,9 @@ void read_hitag2_page_start(ReadHitag2Page* read_hitag2_page) {
     model->uid = 0;
     model->has_blocks = false;
     model->has_paxton = false;
+    model->has_em = false;
     model->show_pages = false;
+    model->saved = false;
     view_commit_model(read_hitag2_page->view, true);
 
     read_hitag2_page->worker_thread = furi_thread_alloc_ex(

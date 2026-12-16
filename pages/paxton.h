@@ -40,4 +40,10 @@ const char* paxton_kind_str(uint8_t kind); // Switch2 token kind
 const char* paxton_colour_str(uint8_t colour); // Switch2 colour
 const char* paxton_ff_str(uint8_t ff); // Net2 form factor
 
+// Compute the EM4102 "covert downgrade" ID from the Paxton pages, using
+// natmchugh's method (https://static.badcfe.org/paxton-covert): the digits are
+// spread across pages 4,5,6 and the layout is selected by page 7 bit 13.
+// pages47 points to Hitag2 page 4 (16 bytes: pages 4,5,6,7). Writes 5 ID bytes.
+void paxton_em4102(const uint8_t* pages47, uint8_t out[5]);
+
 #endif

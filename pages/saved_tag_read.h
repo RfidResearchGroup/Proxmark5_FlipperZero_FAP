@@ -29,6 +29,12 @@ typedef struct {
 } SavedTagRead;
 
 void saved_tag_read_save(const SavedTagRead* tag);
+// Save the tag record and an EM4100 downgrade key together, with one dialog.
+// em_base is the EM4100 filename base (no extension), e.g. "Paxton 54905510".
+void saved_tag_read_save_with_em(
+    const SavedTagRead* tag,
+    const uint8_t* em_id,
+    const char* em_base);
 bool saved_tag_read_browse(FuriString* text);
 
 #endif
