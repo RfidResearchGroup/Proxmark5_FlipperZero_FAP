@@ -32,6 +32,10 @@ HAL = r'''
 #include <stdint.h>
 #include <stdlib.h>
 #define furi_assert assert
+static inline int32_t furi_kernel_lock(void) { return 0; }
+static inline int32_t furi_kernel_unlock(void) { return 1; }
+extern size_t max_heap_block;
+static inline size_t memmgr_heap_get_max_free_block(void) { return max_heap_block; }
 static inline void test_log(const char* tag, const char* message, ...) {
     (void)tag;
     (void)message;
@@ -73,6 +77,7 @@ HOST = r'''
 #include "proxmark5_frame.h"
 #define RANGE_SIZE (PM3_CMD_DATA_SIZE - 4)
 
+size_t max_heap_block = 8192;
 static uint32_t tick, old_due, new_due, echo_due, stale_due, cancel_due;
 static unsigned selects, pings, handshakes;
 static bool suppress_echo, link_active, handshake_ok;
@@ -228,7 +233,31 @@ static void queue_canceled_scan(void) {
     canceled = false;
 }
 
+static void test_reply_queue(void) {
+    setup();
+    PacketResponseNG reply;
+    for(uint8_t i = 0; i < 16; ++i) deliver(i == 7 ? CMD_PING : CMD_DOWNLOAD_BIGBUF, &i, 1);
+    assert(proxmark5_frame_take_by_cmd(CMD_PING, &reply) && reply.data.asBytes[0] == 7);
+    for(uint8_t i = 1; i < 16; ++i) {
+        if(i == 7) continue;
+        assert(proxmark5_frame_pop(&reply) && reply.data.asBytes[0] == i);
+    }
+    assert(!proxmark5_frame_pop(&reply));
+
+    for(uint8_t i = 0; i < 10; ++i) deliver(CMD_PING, &i, 1);
+    clearCommandBuffer();
+    max_heap_block = 0;
+    for(uint8_t i = 0; i < 5; ++i) deliver(CMD_PING, &i, 1);
+    for(uint8_t i = 1; i < 5; ++i) {
+        assert(proxmark5_frame_pop(&reply) && reply.data.asBytes[0] == i);
+    }
+    assert(!proxmark5_frame_pop(&reply));
+    max_heap_block = 8192;
+    proxmark5_frame_deinit();
+}
+
 int main(void) {
+    test_reply_queue();
     iso14a_card_select_t card;
     bool found;
 
@@ -360,6 +389,7 @@ range_reader = bigbuf[bigbuf.index("static int bigbuf_receive_range"):bigbuf.ind
 with tempfile.TemporaryDirectory(prefix="pm5-reply-order-") as directory:
     temp = Path(directory)
     (temp / "furi_hal.h").write_text(HAL)
+    (temp / "furi.h").write_text('#include "furi_hal.h"\n')
     (temp / "test.c").write_text(HOST + reader + range_header + range_reader + CASES)
     executable = temp / "test"
     command = shlex.split(os.environ.get("CC", "cc")) + [
