@@ -63,6 +63,7 @@ typedef enum {
     CaptureIncomplete,
     CaptureRestoreFailed,
     CaptureOpenFailed,
+    CaptureOpenNoMemory,
 } CaptureState;
 
 typedef struct {
@@ -124,6 +125,7 @@ static bool save_capture(const WaveformInfo* info, const uint8_t* samples, size_
     return saved;
 }
 
+// Zero means invalid input. SIZE_MAX means the capture outgrew the buffer.
 static size_t read_samples(File* file, uint8_t* samples, size_t capacity) {
     char block[256];
     char line[6];
@@ -137,9 +139,8 @@ static size_t read_samples(File* file, uint8_t* samples, size_t capacity) {
                 line[used] = '\0';
                 char* end;
                 long value = strtol(line, &end, 10);
-                if(!used || *end || value < -128 || value > 127 || count == capacity) {
-                    return 0;
-                }
+                if(!used || *end || value < -128 || value > 127) return 0;
+                if(count == capacity) return SIZE_MAX;
                 samples[count++] = value + 128;
                 used = 0;
             } else {
@@ -226,11 +227,12 @@ static void capture_draw(Canvas* canvas, void* context) {
         break;
     case CaptureReadFailed:
     case CaptureNoMemory:
+    case CaptureOpenNoMemory:
         canvas_draw_str(
             canvas,
             4,
             30,
-            model->state == CaptureNoMemory ? "Not enough memory" : "Capture failed");
+            model->state == CaptureReadFailed ? "Capture failed" : "Not enough memory");
         elements_button_center(canvas, "Retry");
         break;
     case CaptureIncomplete:
@@ -297,16 +299,23 @@ static int32_t capture_worker(void* context) {
             page->samples ?
                 open_capture(furi_string_get_cstr(page->file), page->samples, capacity) :
                 0;
-        state = CaptureOpenFailed;
-        if(length == info->count || (lf && length == LF_SHORT_CAPTURE_COUNT)) {
+        if(!page->samples || (length == SIZE_MAX && capacity < info->count)) {
+            state = CaptureOpenNoMemory;
+        } else if(length == info->count || (lf && length == LF_SHORT_CAPTURE_COUNT)) {
             count = length;
             state = CaptureReady;
+        } else {
+            state = CaptureOpenFailed;
         }
     } else {
         saved = save_capture(info, page->samples, count);
         state = CaptureReady;
     }
 
+    if(state != CaptureReady) {
+        free(page->samples);
+        page->samples = NULL;
+    }
     model = view_get_model(page->view);
     model->state = state;
     model->samples = page->samples;
@@ -366,6 +375,7 @@ static bool capture_input(InputEvent* event, void* context) {
     view_commit_model(page->view, false);
     if(event->key != InputKeyOk || event->type != InputTypeShort) return false;
     if(ready_to_capture) start_job(page, CaptureReading);
+    if(state == CaptureOpenNoMemory) start_job(page, CaptureOpening);
     if(state == CaptureReady && can_save) start_job(page, CaptureSaving);
     return true;
 }
@@ -439,6 +449,12 @@ uint32_t waveform_page_previous(void* context) {
 
 View* waveform_page_get_view(WaveformPage* page) {
     return page->view;
+}
+
+void waveform_page_tick(WaveformPage* page) {
+    if(!page->worker || furi_thread_get_state(page->worker) != FuriThreadStateStopped) return;
+    furi_thread_free(page->worker);
+    page->worker = NULL;
 }
 
 void waveform_page_wait(WaveformPage* page) {

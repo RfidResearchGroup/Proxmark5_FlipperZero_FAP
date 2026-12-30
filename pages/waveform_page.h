@@ -15,6 +15,7 @@ uint32_t waveform_page_previous(void* context);
 void waveform_page_reset(WaveformPage* page, WaveformBand band, uint32_t previous_view);
 bool waveform_page_browse(WaveformPage* page, WaveformBand band, uint32_t previous_view);
 View* waveform_page_get_view(WaveformPage* page);
+void waveform_page_tick(WaveformPage* page);
 void waveform_page_wait(WaveformPage* page);
 void waveform_page_free(WaveformPage* page);
 
