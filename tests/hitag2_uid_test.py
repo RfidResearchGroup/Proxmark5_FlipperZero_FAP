@@ -207,7 +207,7 @@ def main():
     root = Path(__file__).resolve().parent.parent
     source = (args.source or root / "pages/read_hitag2_page.c").read_text()
     frame_source = (root / "lib/proxmark5_driver/proxmark5_frame.c").read_text()
-    constants = re.findall(r"^#define HITAG2_UID_ATTEMPTS \d+$", source, re.MULTILINE)
+    constants = re.findall(r"^#define HITAG2_UID_ATTEMPTS[ \t]+\d+$", source, re.MULTILINE)
     functions = "\n".join(constants) + "\n" + extract(frame_source, "proxmark5_frame_wait") + "".join(
         extract(source, name)
         for name in (
