@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the Type 2 NDEF parser with complete and truncated records."""
+"""Check Type 2 NDEF parsing and writing."""
 
 import os
 import shlex
@@ -133,6 +133,145 @@ int main(void) {
     wifi[7] = 40;
     assert(read_mime(wifi_type, wifi, sizeof(wifi), text, sizeof(text)) == Type2NdefInvalid);
     assert(text[0] == '\0');
+
+    // The first data page was written, but the NDEF length is still zero.
+    uint8_t interrupted[32] = {0x03, 0, 0xfe, 0, 8, 'T', 2, 'e'};
+    assert(type2_ndef_read(interrupted, sizeof(interrupted), text, sizeof(text)) == Type2NdefEmpty);
+    assert(type2_ndef_replace_text(interrupted, sizeof(interrupted), "Hello"));
+    assert(type2_ndef_read(interrupted, sizeof(interrupted), text, sizeof(text)) == Type2NdefText);
+    assert(!strcmp(text, "Hello"));
+
+    uint8_t data[144] = {0};
+    char full[135];
+    memset(full, 'x', sizeof(full) - 1);
+    full[sizeof(full) - 1] = 0;
+    assert(type2_ndef_replace_text(data, sizeof(data), full));
+    assert(type2_ndef_read(data, sizeof(data), text, sizeof(text)) == Type2NdefText);
+    assert(!strcmp(text, full) && data[143] == 0xfe);
+    assert(type2_ndef_replace_text(data, sizeof(data), "Hi"));
+    assert(type2_ndef_read(data, sizeof(data), text, sizeof(text)) == Type2NdefText);
+    assert(!strcmp(text, "Hi"));
+    for(size_t i = 12; i < sizeof(data); i++) assert(data[i] == 0);
+
+    data[16] = 0x5a;
+    assert(type2_ndef_replace_text(data, sizeof(data), "RF"));
+    assert(data[16] == 0x5a);
+    assert(type2_ndef_replace_text(data, sizeof(data), full));
+    assert(type2_ndef_read(data, sizeof(data), text, sizeof(text)) == Type2NdefText);
+    assert(!strcmp(text, full));
+    assert(!type2_ndef_replace_text(data, sizeof(data), "not\nprintable"));
+
+    uint8_t raw[32] = {0};
+    raw[16] = 0x5a;
+    assert(!type2_ndef_replace_text(raw, sizeof(raw), "Hi"));
+    assert(raw[0] == 0 && raw[16] == 0x5a);
+    raw[0] = 0xfe;
+    assert(type2_ndef_replace_text(raw, sizeof(raw), "Hello Iceman"));
+
+    uint8_t other[144] = {0};
+    memcpy(other, uri, sizeof(uri));
+    assert(!type2_ndef_replace_url(other, sizeof(other), "a.b", true)); // Missing terminator
+    other[sizeof(uri)] = 0xfe;
+    assert(!type2_ndef_replace_text(other, sizeof(other), "Hi"));
+    assert(!memcmp(other, uri, sizeof(uri)) && other[sizeof(uri)] == 0xfe);
+
+    uint8_t url_data[144] = {0x03, 0, 0xfe};
+    url_data[40] = 0x5a;
+    assert(type2_ndef_replace_url(url_data, sizeof(url_data), "example.com/ntag215", true));
+    const uint8_t https_header[] = {0x03, 24, 0xd1, 1, 20, 'U', 4};
+    assert(!memcmp(url_data, https_header, sizeof(https_header)));
+    assert(type2_ndef_read(url_data, sizeof(url_data), text, sizeof(text)) == Type2NdefUri);
+    assert(strcmp(text, "https://example.com/ntag215") == 0);
+    assert(type2_ndef_replace_url(url_data, sizeof(url_data), "a.b", false));
+    assert(type2_ndef_read(url_data, sizeof(url_data), text, sizeof(text)) == Type2NdefUri);
+    assert(strcmp(text, "http://a.b") == 0);
+    for(size_t i = 11; i < 40; i++) assert(url_data[i] == 0);
+    assert(url_data[40] == 0x5a);
+
+    uint8_t before[sizeof(url_data)];
+    memcpy(before, url_data, sizeof(before));
+    assert(!type2_ndef_replace_url(url_data, sizeof(url_data), "https://a.b", true));
+    assert(!type2_ndef_replace_url(url_data, sizeof(url_data), "/path", true));
+    assert(!type2_ndef_replace_url(url_data, sizeof(url_data), "a.b/a b", true));
+    assert(!type2_ndef_replace_url(url_data, sizeof(url_data), "", true));
+    assert(!memcmp(before, url_data, sizeof(before)));
+    memcpy(before, data, sizeof(data));
+    assert(!type2_ndef_replace_url(data, sizeof(data), "a.b", true));
+    assert(!memcmp(before, data, sizeof(data)));
+
+    uint8_t large_url[257] = {0};
+    char long_address[251];
+    memset(long_address, 'a', sizeof(long_address));
+    long_address[1] = '/';
+    long_address[249] = '\0';
+    assert(!type2_ndef_replace_url(large_url, sizeof(large_url) - 1, long_address, true));
+    assert(type2_ndef_replace_url(large_url, sizeof(large_url), long_address, true));
+    assert(large_url[1] == 254 && large_url[256] == 0xfe);
+    assert(type2_ndef_read(large_url, sizeof(large_url), text, sizeof(text)) == Type2NdefUri);
+    assert(strcmp(text + 8, long_address) == 0);
+    long_address[249] = 'a';
+    long_address[250] = '\0';
+    assert(!type2_ndef_replace_url(large_url, sizeof(large_url), long_address, true));
+    uint8_t combined[257] = {0};
+    assert(type2_ndef_replace_text_uri(combined, sizeof(combined), "Hello", "a.b", true, false));
+    assert(type2_ndef_read(combined, sizeof(combined), text, sizeof(text)) == Type2NdefTextAndUri);
+    assert(strcmp(text, "Hello\n\nURL\nhttps://a.b") == 0);
+    assert(type2_ndef_replace_text_uri(combined, sizeof(combined), "Hi", "c.d", false, false));
+    assert(type2_ndef_read(combined, sizeof(combined), text, sizeof(text)) == Type2NdefTextAndUri);
+    assert(strcmp(text, "Hi\n\nURL\nhttp://c.d") == 0);
+    uint8_t backup[257];
+    memcpy(backup, combined, sizeof(backup));
+    assert(!type2_ndef_replace_text(combined, sizeof(combined), "Other"));
+    assert(!type2_ndef_replace_url(combined, sizeof(combined), "e.f", false));
+    assert(!type2_ndef_replace_text_uri(combined, 21, "Longer", "e.f", false, false));
+    assert(!memcmp(combined, backup, sizeof(combined)));
+    uint8_t poster_write[257] = {0};
+    assert(type2_ndef_replace_text_uri(poster_write, sizeof(poster_write), "Title", "a.b", true, true));
+    assert(type2_ndef_read(poster_write, sizeof(poster_write), text, sizeof(text)) == Type2NdefSmartPoster);
+    assert(strcmp(text, "Title\n\nURL\nhttps://a.b") == 0);
+    assert(type2_ndef_replace_text_uri(poster_write, sizeof(poster_write), "New", "c.d", false, true));
+    assert(type2_ndef_read(poster_write, sizeof(poster_write), text, sizeof(text)) == Type2NdefSmartPoster);
+    assert(strcmp(text, "New\n\nURL\nhttp://c.d") == 0);
+    memcpy(backup, poster_write, sizeof(backup));
+    assert(!type2_ndef_replace_text_uri(poster_write, sizeof(poster_write), "X", "e.f", false, false));
+    assert(!memcmp(backup, poster_write, sizeof(backup)));
+    uint8_t vcard_write[257] = {0};
+    assert(type2_ndef_replace_vcard(vcard_write, sizeof(vcard_write), "Iceman, NFC", "+123", "x@y.z"));
+    assert(type2_ndef_read(vcard_write, sizeof(vcard_write), text, sizeof(text)) == Type2NdefVCard);
+    assert(strcmp(text, "Name: Iceman, NFC\nTel: +123\nEmail: x@y.z") == 0);
+    assert(type2_ndef_replace_vcard(vcard_write, sizeof(vcard_write), "Ice", "", ""));
+    assert(type2_ndef_read(vcard_write, sizeof(vcard_write), text, sizeof(text)) == Type2NdefVCard);
+    assert(strcmp(text, "Name: Ice") == 0);
+    memcpy(backup, vcard_write, sizeof(backup));
+    assert(!type2_ndef_replace_vcard(vcard_write, sizeof(vcard_write), "Ice\nFN:Other", "", ""));
+    assert(!type2_ndef_replace_vcard(vcard_write, 32, "Ice", "", ""));
+    assert(!type2_ndef_replace_text(vcard_write, sizeof(vcard_write), "Other"));
+    assert(!memcmp(backup, vcard_write, sizeof(backup)));
+    uint8_t wifi_write[257] = {0};
+    assert(type2_ndef_replace_wifi(wifi_write, sizeof(wifi_write), "PM5 test", "test-5678"));
+    assert(type2_ndef_read(wifi_write, sizeof(wifi_write), text, sizeof(text)) == Type2NdefWifi);
+    assert(strcmp(text, "SSID: PM5 test\nSecurity: WPA2 Personal") == 0);
+    const uint8_t network_key[] = {0x10, 0x27, 0, 9, 't', 'e', 's', 't', '-', '5', '6', '7', '8'};
+    size_t key_offset = 0;
+    for(; key_offset < wifi_write[1] + 2U - sizeof(network_key); key_offset++) {
+        if(!memcmp(wifi_write + key_offset, network_key, sizeof(network_key))) break;
+    }
+    assert(key_offset < wifi_write[1] + 2U - sizeof(network_key));
+    assert(type2_ndef_replace_wifi(wifi_write, sizeof(wifi_write), "Open test", ""));
+    assert(type2_ndef_read(wifi_write, sizeof(wifi_write), text, sizeof(text)) == Type2NdefWifi);
+    assert(strcmp(text, "SSID: Open test\nSecurity: Open") == 0);
+    memcpy(backup, wifi_write, sizeof(backup));
+    assert(!type2_ndef_replace_wifi(wifi_write, sizeof(wifi_write), "PM5 test", "short"));
+    assert(!type2_ndef_replace_wifi(wifi_write, 55, "PM5 test", "test-5678"));
+    assert(!type2_ndef_replace_vcard(wifi_write, sizeof(wifi_write), "Name", "", ""));
+    assert(!memcmp(backup, wifi_write, sizeof(backup)));
+    char psk[65] = {0};
+    memset(psk, 'a', sizeof(psk) - 1);
+    assert(type2_ndef_wifi_key_valid(psk));
+    psk[0] = 'p';
+    assert(!type2_ndef_wifi_key_valid(psk));
+    psk[63] = '\0';
+    assert(type2_ndef_wifi_key_valid(psk));
     return 0;
 }
 '''

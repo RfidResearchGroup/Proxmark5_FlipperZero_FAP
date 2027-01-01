@@ -186,6 +186,10 @@ enum {
     WscCredential = 0x100e,
     WscEncryption = 0x100f,
     WscSsid = 0x1045,
+    WscVersion = 0x104a,
+    WscNetworkIndex = 0x1026,
+    WscNetworkKey = 0x1027,
+    WscMacAddress = 0x1020,
 };
 
 static uint16_t read_be16(const uint8_t* bytes) {
@@ -422,4 +426,293 @@ Type2NdefResult type2_ndef_read(const uint8_t* data, size_t size, char* text, si
         offset += length;
     }
     return Type2NdefEmpty;
+}
+
+#define SHORT_TLV_MESSAGE_MAX 254U
+
+typedef bool (*NdefMessageMatch)(const uint8_t* data, size_t size);
+
+static bool replace_message(
+    uint8_t* data,
+    size_t size,
+    const uint8_t* message,
+    size_t length,
+    NdefMessageMatch matches) {
+    if(!length || length > SHORT_TLV_MESSAGE_MAX || length + 3 > size) return false;
+    if(!data) return true;
+    size_t end = length + 3;
+    size_t old_end = 0;
+    if(data[0] == 0x03) {
+        size_t old_length = data[1];
+        old_end = old_length + 3;
+        if(old_length > SHORT_TLV_MESSAGE_MAX || old_end > size || data[old_end - 1] != 0xfe) {
+            return false;
+        }
+        if(old_length && !matches(data + 2, old_length)) return false;
+    } else if(data[0] != 0xfe) {
+        for(size_t i = 0; i < size; i++) {
+            if(data[i]) return false;
+        }
+    }
+
+    for(size_t i = end; i < old_end; i++)
+        data[i] = 0;
+    data[0] = 0x03;
+    data[1] = length;
+    memcpy(data + 2, message, length);
+    data[end - 1] = 0xfe;
+    return true;
+}
+
+static bool printable(const char* text) {
+    for(; *text; text++) {
+        if((unsigned char)*text < 0x20 || (unsigned char)*text > 0x7e) return false;
+    }
+    return true;
+}
+
+static size_t
+    short_record_size(const uint8_t* data, size_t size, uint8_t flags, const char* type) {
+    size_t type_size = strlen(type);
+    if(size < 3 + type_size || data[0] != flags || data[1] != type_size ||
+       data[2] > size - 3 - type_size || memcmp(data + 3, type, type_size)) {
+        return 0;
+    }
+    return 3 + type_size + data[2];
+}
+
+static size_t text_record_size(const uint8_t* data, size_t size, uint8_t flags) {
+    size_t length = short_record_size(data, size, flags, "T");
+    return length > 4 && !(data[4] & 0xc0) && (data[4] & 0x3f) < data[2] ? length : 0;
+}
+
+static bool url_record(const uint8_t* data, size_t size, uint8_t flags) {
+    return size >= 6 && short_record_size(data, size, flags, "U") == size &&
+           data[4] < sizeof(uri_prefixes) / sizeof(uri_prefixes[0]);
+}
+
+static bool single_text(const uint8_t* data, size_t size) {
+    return text_record_size(data, size, 0xd1) == size;
+}
+
+static bool single_url(const uint8_t* data, size_t size) {
+    return url_record(data, size, 0xd1);
+}
+
+static bool text_and_url(const uint8_t* data, size_t size) {
+    size_t text_size = text_record_size(data, size, 0x91);
+    return text_size && url_record(data + text_size, size - text_size, 0x51);
+}
+
+static bool smart_poster(const uint8_t* data, size_t size) {
+    if(short_record_size(data, size, 0xd1, "Sp") != size || size <= 5) return false;
+    const uint8_t* inner = data + 5;
+    size_t inner_size = size - 5;
+    size_t url_size = short_record_size(inner, inner_size, 0x91, "U");
+    return url_size && url_record(inner, url_size, 0x91) && url_size < inner_size &&
+           text_record_size(inner + url_size, inner_size - url_size, 0x51) ==
+               inner_size - url_size;
+}
+
+static size_t put_record(
+    uint8_t* out,
+    uint8_t flags,
+    const char* type,
+    const void* prefix,
+    size_t prefix_size,
+    const void* payload,
+    size_t payload_size) {
+    size_t type_size = strlen(type);
+    out[0] = flags;
+    out[1] = type_size;
+    out[2] = prefix_size + payload_size;
+    memcpy(out + 3, type, type_size);
+    if(prefix_size) memcpy(out + 3 + type_size, prefix, prefix_size);
+    memcpy(out + 3 + type_size + prefix_size, payload, payload_size);
+    return 3 + type_size + prefix_size + payload_size;
+}
+
+static size_t put_text_record(uint8_t* out, uint8_t flags, const char* text, size_t length) {
+    static const uint8_t prefix[] = {2, 'e', 'n'};
+    return put_record(out, flags, "T", prefix, sizeof(prefix), text, length);
+}
+
+static size_t
+    put_url_record(uint8_t* out, uint8_t flags, const char* address, size_t length, bool https) {
+    // NFC Forum URI RTD prefix codes, also in PM3 client/src/nfc/ndef.c.
+    const uint8_t prefix[] = {https ? 0x04 : 0x03};
+    return put_record(out, flags, "U", prefix, sizeof(prefix), address, length);
+}
+
+bool type2_ndef_replace_text(uint8_t* data, size_t size, const char* text) {
+    size_t length = strlen(text);
+    if(!length || length > SHORT_TLV_MESSAGE_MAX - 7 || !printable(text)) return false;
+    uint8_t message[SHORT_TLV_MESSAGE_MAX];
+    size_t used = put_text_record(message, 0xd1, text, length);
+    return replace_message(data, size, message, used, single_text);
+}
+
+bool type2_ndef_url_address_valid(const char* address) {
+    size_t host_size = strcspn(address, "/?#");
+    if(!host_size || address[host_size - 1] == ':') return false;
+    for(const char* ch = address; *ch; ch++) {
+        if((unsigned char)*ch <= 0x20 || (unsigned char)*ch > 0x7e ||
+           strchr("\"<>\\^\x60{|}", *ch)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool type2_ndef_replace_url(uint8_t* data, size_t size, const char* address, bool https) {
+    size_t length = strlen(address);
+    if(length > SHORT_TLV_MESSAGE_MAX - 5 || !type2_ndef_url_address_valid(address)) return false;
+    uint8_t message[SHORT_TLV_MESSAGE_MAX];
+    size_t used = put_url_record(message, 0xd1, address, length, https);
+    return replace_message(data, size, message, used, single_url);
+}
+
+bool type2_ndef_replace_text_uri(
+    uint8_t* data,
+    size_t size,
+    const char* text,
+    const char* address,
+    bool https,
+    bool poster) {
+    size_t text_length = strlen(text);
+    size_t address_length = strlen(address);
+    size_t overhead = poster ? 17 : 12;
+    if(!text_length || text_length > SHORT_TLV_MESSAGE_MAX - overhead ||
+       address_length > SHORT_TLV_MESSAGE_MAX - overhead - text_length || !printable(text) ||
+       !type2_ndef_url_address_valid(address)) {
+        return false;
+    }
+    uint8_t message[SHORT_TLV_MESSAGE_MAX];
+    if(poster) {
+        // NFC Forum Smart Poster RTD wraps the URI and title in an Sp record.
+        size_t used = put_url_record(message + 5, 0x91, address, address_length, https);
+        used += put_text_record(message + 5 + used, 0x51, text, text_length);
+        message[0] = 0xd1;
+        message[1] = 2;
+        message[2] = used;
+        memcpy(message + 3, "Sp", 2);
+        return replace_message(data, size, message, used + 5, smart_poster);
+    }
+    size_t used = put_text_record(message, 0x91, text, text_length);
+    used += put_url_record(message + used, 0x51, address, address_length, https);
+    return replace_message(data, size, message, used, text_and_url);
+}
+
+static bool single_vcard(const uint8_t* data, size_t size) {
+    return short_record_size(data, size, 0xd2, "text/vcard") == size;
+}
+
+static bool append_vcard_field(
+    char* payload,
+    size_t size,
+    size_t* used,
+    const char* property,
+    const char* value) {
+    size_t column = strlen(property);
+    if(column > size - *used) return false;
+    memcpy(payload + *used, property, column);
+    *used += column;
+    for(; *value; value++) {
+        bool escape = strchr("\\,;", *value) != NULL;
+        size_t bytes = escape ? 2 : 1;
+        if(column + bytes > 75) {
+            if(size - *used < 3) return false;
+            memcpy(payload + *used, "\r\n ", 3);
+            *used += 3;
+            column = 1;
+        }
+        if(bytes > size - *used) return false;
+        if(escape) payload[(*used)++] = '\\';
+        payload[(*used)++] = *value;
+        column += bytes;
+    }
+    if(size - *used < 2) return false;
+    memcpy(payload + *used, "\r\n", 2);
+    *used += 2;
+    return true;
+}
+
+bool type2_ndef_replace_vcard(
+    uint8_t* data,
+    size_t size,
+    const char* name,
+    const char* phone,
+    const char* email) {
+    if(!*name || !printable(name) || !printable(phone) || !printable(email)) return false;
+    // RFC 6350 vCard 4.0 with a formatted name and optional phone and email.
+    static const char type[] = "text/vcard";
+    static const char begin[] = "BEGIN:VCARD\r\nVERSION:4.0\r\n";
+    static const char end[] = "END:VCARD\r\n";
+    char payload[SHORT_TLV_MESSAGE_MAX - 3 - (sizeof(type) - 1)];
+    size_t used = sizeof(begin) - 1;
+    memcpy(payload, begin, used);
+    size_t limit = sizeof(payload) - (sizeof(end) - 1);
+    if(!append_vcard_field(payload, limit, &used, "FN:", name) ||
+       (*phone && !append_vcard_field(payload, limit, &used, "TEL;VALUE=text:", phone)) ||
+       (*email && !append_vcard_field(payload, limit, &used, "EMAIL:", email))) {
+        return false;
+    }
+    memcpy(payload + used, end, sizeof(end) - 1);
+    used += sizeof(end) - 1;
+    uint8_t message[SHORT_TLV_MESSAGE_MAX];
+    size_t length = put_record(message, 0xd2, type, NULL, 0, payload, used);
+    return replace_message(data, size, message, length, single_vcard);
+}
+
+bool type2_ndef_wifi_key_valid(const char* key) {
+    size_t length = strlen(key);
+    if(!length) return true;
+    if(length < 8 || length > TYPE2_NDEF_WIFI_KEY_MAX || !printable(key)) return false;
+    if(length < TYPE2_NDEF_WIFI_KEY_MAX) return true;
+    return strspn(key, "0123456789abcdefABCDEF") == length;
+}
+
+static bool single_wifi(const uint8_t* data, size_t size) {
+    return short_record_size(data, size, 0xd2, "application/vnd.wfa.wsc") == size;
+}
+
+static uint8_t* put_wsc_attribute(uint8_t* next, uint16_t type, const void* value, size_t size) {
+    *next++ = type >> 8;
+    *next++ = type;
+    *next++ = size >> 8;
+    *next++ = size;
+    memcpy(next, value, size);
+    return next + size;
+}
+
+bool type2_ndef_replace_wifi(uint8_t* data, size_t size, const char* ssid, const char* key) {
+    size_t ssid_size = strlen(ssid);
+    size_t key_size = strlen(key);
+    if(!ssid_size || ssid_size > TYPE2_NDEF_WIFI_SSID_MAX || !printable(ssid) ||
+       !type2_ndef_wifi_key_valid(key)) {
+        return false;
+    }
+    // Wi-Fi Simple Configuration NFC Configuration Token, as read by Android NFC.
+    static const char type[] = "application/vnd.wfa.wsc";
+    static const uint8_t version = 0x10;
+    static const uint8_t index = 1;
+    static const uint8_t any_bssid[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+    const uint8_t auth[] = {0, key_size ? 0x20 : 0x01};
+    const uint8_t encryption[] = {0, key_size ? 0x08 : 0x01};
+    uint8_t payload[44 + TYPE2_NDEF_WIFI_SSID_MAX + TYPE2_NDEF_WIFI_KEY_MAX];
+    uint8_t* credential = put_wsc_attribute(payload, WscVersion, &version, sizeof(version));
+    uint8_t* next = put_wsc_attribute(credential + 4, WscNetworkIndex, &index, sizeof(index));
+    next = put_wsc_attribute(next, WscSsid, ssid, ssid_size);
+    next = put_wsc_attribute(next, WscAuthentication, auth, sizeof(auth));
+    next = put_wsc_attribute(next, WscEncryption, encryption, sizeof(encryption));
+    next = put_wsc_attribute(next, WscNetworkKey, key, key_size);
+    next = put_wsc_attribute(next, WscMacAddress, any_bssid, sizeof(any_bssid));
+    size_t credential_size = next - (credential + 4);
+    credential[0] = WscCredential >> 8;
+    credential[1] = WscCredential & 0xff;
+    credential[2] = credential_size >> 8;
+    credential[3] = credential_size;
+    uint8_t message[SHORT_TLV_MESSAGE_MAX];
+    size_t length = put_record(message, 0xd2, type, NULL, 0, payload, next - payload);
+    return replace_message(data, size, message, length, single_wifi);
 }

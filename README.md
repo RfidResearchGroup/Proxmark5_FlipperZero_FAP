@@ -18,11 +18,22 @@ connection result and Read, Saved, Capture and Hardware.
 - **HF 14a Reader** and **Hitag2 Reader** show the selected tag's UID.
 - **EM4100 Reader** reads an EM4100 ID and can save it as a Flipper RFID key.
 - **NTAG21x Reader** shows the UID, model, user pages and NDEF records.
-  Save writes a partial PM3 `.bin` dump covering pages 0–39 (NTAG213),
-  0–129 (NTAG215) or 0–225 (NTAG216). It omits the dynamic lock and
-  configuration pages.
+  **Menu → Save dump** writes a partial PM3 `.bin` dump covering pages
+  0–39 (NTAG213), 0–129 (NTAG215) or 0–225 (NTAG216). It omits the dynamic
+  lock and configuration pages.
 - **T5577 Info** reads and decodes the T5577 configuration block.
 - Save HF 14a, Hitag2 and T5577 reads and reopen them from Saved → Tag Reads.
+
+### Write NDEF
+
+Read an NTAG213, 215 or 216 and press Left (**Menu**). Choose text, an HTTP(S)
+URL, text + URL, Smart Poster, vCard or Wi-Fi (open or WPA2 Personal).
+Review the entry and press **Write**. If the tag moves, put it back on the
+antenna and press **Rescan** before trying again.
+
+Start with an empty NDEF area or replace a record of the same format.
+The encoded message must fit the tag's NDEF area and cannot exceed 254 bytes.
+Saved dumps are read-only.
 
 ## Saved
 
