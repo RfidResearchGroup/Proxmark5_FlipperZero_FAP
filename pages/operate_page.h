@@ -6,6 +6,9 @@
 typedef enum {
     OperateOpenMenu,
     OperateOpenHardware,
+    OperateOpenHardwareHf,
+    OperateHfReadTest,
+    OperateLfFrequency,
     OperateOpenSaved,
     OperateOpenCapture,
     OperateCaptureHf,
@@ -27,6 +30,7 @@ typedef enum {
 typedef struct {
     Submenu* submenu;
     Submenu* hardware_submenu;
+    Submenu* hardware_hf_submenu;
     Submenu* saved_submenu;
     Submenu* capture_submenu;
 } OperatePage;
