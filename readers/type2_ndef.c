@@ -449,17 +449,12 @@ static bool replace_message(
             return false;
         }
         if(old_length && !matches(data + 2, old_length)) return false;
-    } else if(data[0] == 0xfe) {
-        old_end = 1;
-    } else {
+    } else if(data[0] != 0xfe) {
         for(size_t i = 0; i < size; i++) {
             if(data[i]) return false;
         }
     }
 
-    for(size_t i = old_end; i < end; i++) {
-        if(data[i]) return false;
-    }
     for(size_t i = end; i < old_end; i++)
         data[i] = 0;
     data[0] = 0x03;

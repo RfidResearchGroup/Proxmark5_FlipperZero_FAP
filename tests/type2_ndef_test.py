@@ -134,6 +134,13 @@ int main(void) {
     assert(read_mime(wifi_type, wifi, sizeof(wifi), text, sizeof(text)) == Type2NdefInvalid);
     assert(text[0] == '\0');
 
+    // The first data page was written, but the NDEF length is still zero.
+    uint8_t interrupted[32] = {0x03, 0, 0xfe, 0, 8, 'T', 2, 'e'};
+    assert(type2_ndef_read(interrupted, sizeof(interrupted), text, sizeof(text)) == Type2NdefEmpty);
+    assert(type2_ndef_replace_text(interrupted, sizeof(interrupted), "Hello"));
+    assert(type2_ndef_read(interrupted, sizeof(interrupted), text, sizeof(text)) == Type2NdefText);
+    assert(!strcmp(text, "Hello"));
+
     uint8_t data[144] = {0};
     char full[135];
     memset(full, 'x', sizeof(full) - 1);
@@ -149,10 +156,21 @@ int main(void) {
     data[16] = 0x5a;
     assert(type2_ndef_replace_text(data, sizeof(data), "RF"));
     assert(data[16] == 0x5a);
-    assert(!type2_ndef_replace_text(data, sizeof(data), full));
+    assert(type2_ndef_replace_text(data, sizeof(data), full));
+    assert(type2_ndef_read(data, sizeof(data), text, sizeof(text)) == Type2NdefText);
+    assert(!strcmp(text, full));
     assert(!type2_ndef_replace_text(data, sizeof(data), "not\nprintable"));
+
+    uint8_t raw[32] = {0};
+    raw[16] = 0x5a;
+    assert(!type2_ndef_replace_text(raw, sizeof(raw), "Hi"));
+    assert(raw[0] == 0 && raw[16] == 0x5a);
+    raw[0] = 0xfe;
+    assert(type2_ndef_replace_text(raw, sizeof(raw), "Hello Iceman"));
+
     uint8_t other[144] = {0};
     memcpy(other, uri, sizeof(uri));
+    assert(!type2_ndef_replace_url(other, sizeof(other), "a.b", true)); // Missing terminator
     other[sizeof(uri)] = 0xfe;
     assert(!type2_ndef_replace_text(other, sizeof(other), "Hi"));
     assert(!memcmp(other, uri, sizeof(uri)) && other[sizeof(uri)] == 0xfe);
