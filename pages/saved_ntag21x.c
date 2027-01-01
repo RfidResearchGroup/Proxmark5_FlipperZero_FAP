@@ -6,8 +6,7 @@
 #include <string.h>
 #include "saved_ntag21x.h"
 
-// Keep existing NTAG213 dumps in the same folder.
-#define NTAG_DUMP_DIR APP_DATA_PATH("ntag213")
+#define NTAG_DUMP_DIR APP_DATA_PATH("ntag21x")
 #define DUMP_EXT      ".bin"
 
 // Proxmark3 mfu_dump_t prefix, without page data.

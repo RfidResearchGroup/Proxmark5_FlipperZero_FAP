@@ -191,23 +191,18 @@ static bool simple_reader_input(InputEvent* event, void* context) {
     return true;
 }
 
-bool simple_reader_page_show_saved(
+void simple_reader_page_show_saved(
     SimpleReaderPage* page,
     const SimpleReader* reader,
-    const uint8_t* data) {
-    uint8_t* copy = proxmark5_try_alloc(reader->data_size);
-    if(!copy) return false;
-    memcpy(copy, data, reader->data_size);
-
+    uint8_t* data) {
     simple_reader_page_stop(page);
     SimpleReaderModel* model = view_get_model(page->view);
     model->reader = reader;
     model->saved = true;
     model->status = PM3_SUCCESS;
-    model->result.data = copy;
+    model->result.data = data;
     reader->format(&model->result);
     view_commit_model(page->view, true);
-    return true;
 }
 
 bool simple_reader_page_is_saved(SimpleReaderPage* page) {

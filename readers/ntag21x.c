@@ -2,6 +2,7 @@
 #include <nfc/helpers/iso14443_crc.h>
 #include "../pages/saved_ntag21x.h"
 #include "ntag21x.h"
+#include "proxmark5_alloc.h"
 #include "proxmark5_frame.h"
 #include "simple_readers.h"
 #include "type2_ndef.h"
@@ -200,9 +201,12 @@ static void ntag21x_format_result(SimpleReaderResult* result) {
         uid[6]);
     unsigned user_size = (model->read_pages - NTAG21X_USER_START) * NTAG21X_PAGE_BYTES;
     snprintf(result->lines[1], sizeof(result->lines[1]), "%s  %u bytes", model->name, user_size);
-    char text[NTAG21X_NDEF_DISPLAY_SIZE];
-    const char* ndef = ntag21x_format_ndef(pages->bytes, model, text, sizeof(text));
+    char* text = proxmark5_try_alloc(NTAG21X_NDEF_DISPLAY_SIZE);
+    const char* ndef =
+        text ? ntag21x_format_ndef(pages->bytes, model, text, NTAG21X_NDEF_DISPLAY_SIZE) :
+               "NDEF: low memory";
     snprintf(result->lines[2], sizeof(result->lines[2]), "%s", ndef);
+    free(text);
     result->line_count = 3;
 }
 
@@ -210,10 +214,15 @@ static void ntag21x_format_details(const uint8_t* data, FuriString* text) {
     const Ntag21xPages* pages = (const Ntag21xPages*)data;
     const Ntag21xModel* model = ntag21x_model_for_version(pages->version);
     furi_assert(model);
-    char ndef[NTAG21X_NDEF_DISPLAY_SIZE];
-    const char* label = ntag21x_format_ndef(pages->bytes, model, ndef, sizeof(ndef));
+    char* ndef = proxmark5_try_alloc(NTAG21X_NDEF_DISPLAY_SIZE);
+    if(!ndef) {
+        furi_string_set(text, "Not enough memory");
+        return;
+    }
+    const char* label = ntag21x_format_ndef(pages->bytes, model, ndef, NTAG21X_NDEF_DISPLAY_SIZE);
     furi_string_reset(text);
     if(*ndef) furi_string_printf(text, "%s\n%s\n\n", label, ndef);
+    free(ndef);
     furi_string_cat_printf(text, "User pages 04-%u\n", model->read_pages - 1U);
     for(unsigned page = NTAG21X_USER_START; page < model->read_pages; page++) {
         const uint8_t* bytes = pages->bytes + page * NTAG21X_PAGE_BYTES;

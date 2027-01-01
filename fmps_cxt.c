@@ -1,8 +1,10 @@
 #include <furi.h>
+#include <dialogs/dialogs.h>
 #include <furi_hal.h>
 #include <proxmark5_icons.h>
 #include "fmps_cxt.h"
 #include "proxmark5_com.h"
+#include "proxmark5_alloc.h"
 #include "pages/saved_em4100.h"
 #include "pages/saved_ntag21x.h"
 #include "pages/saved_tag_read.h"
@@ -87,13 +89,19 @@ static bool fmps_cxt_custom_event_callback(void* context, uint32_t event) {
     case OperateOpenSaved:
         view_dispatcher_switch_to_view(app->view_dispatcher, SavedMenuViewId);
         return true;
-    case OperateBrowseNtag213:
-    case OperateImportNtag213: {
-        Ntag21xPages pages = {0};
-        if(saved_ntag21x_browse(&pages, event == OperateImportNtag213) &&
-           simple_reader_page_show_saved(
-               app->simple_reader_page, &simple_reader_ntag21x, (const uint8_t*)&pages)) {
+    case OperateBrowseNtag21x:
+    case OperateImportNtag21x: {
+        Ntag21xPages* pages = proxmark5_try_alloc(sizeof(*pages));
+        if(!pages) {
+            DialogsApp* dialogs = furi_record_open(RECORD_DIALOGS);
+            dialog_message_show_storage_error(dialogs, "Not enough memory");
+            furi_record_close(RECORD_DIALOGS);
+        } else if(saved_ntag21x_browse(pages, event == OperateImportNtag21x)) {
+            simple_reader_page_show_saved(
+                app->simple_reader_page, &simple_reader_ntag21x, (uint8_t*)pages);
             view_dispatcher_switch_to_view(app->view_dispatcher, SimpleReaderPageViewId);
+        } else {
+            free(pages);
         }
         return true;
     }
