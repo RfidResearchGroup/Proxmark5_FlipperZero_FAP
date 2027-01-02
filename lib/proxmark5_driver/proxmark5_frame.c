@@ -2,6 +2,7 @@
 #include <inttypes.h>
 #include <string.h>
 
+#include "proxmark5_alloc.h"
 #include "proxmark5_com.h"
 #include "proxmark5_frame.h"
 
@@ -12,6 +13,7 @@
 #define PM3_FLAG_INPLACE 0x04U
 
 #define PM3_RESPONSE_CACHE_SIZE      16U
+#define PM3_RESERVED_REPLIES         4U
 #define PM3_OLD_RESPONSE_HEADER_SIZE (sizeof(uint64_t) * 4U)
 
 typedef struct {
@@ -23,7 +25,9 @@ typedef struct {
 } CollectedReply;
 
 typedef struct {
-    PacketResponseNG cache[PM3_RESPONSE_CACHE_SIZE];
+    PacketResponseNG reserved[PM3_RESERVED_REPLIES];
+    bool in_use[PM3_RESERVED_REPLIES];
+    PacketResponseNG* cache[PM3_RESPONSE_CACHE_SIZE];
     uint8_t head;
     uint8_t tail;
     // The SPI RX thread enqueues while worker threads take; the ring needs a lock.
@@ -127,16 +131,45 @@ static uint16_t proxmark5_frame_crc14443a(uint8_t* data, size_t length) {
     return (uint16_t)((crc >> 8) | (crc << 8));
 }
 
+// Keep normal traffic off the heap. Only bursts need extra slots.
+static PacketResponseNG* reserve_reply(void) {
+    for(size_t i = 0; i < PM3_RESERVED_REPLIES; ++i) {
+        if(!frame_context.in_use[i]) {
+            frame_context.in_use[i] = true;
+            return &frame_context.reserved[i];
+        }
+    }
+    return proxmark5_try_alloc(sizeof(PacketResponseNG));
+}
+
+static void release_reply(PacketResponseNG* reply) {
+    for(size_t i = 0; i < PM3_RESERVED_REPLIES; ++i) {
+        if(reply == &frame_context.reserved[i]) {
+            frame_context.in_use[i] = false;
+            return;
+        }
+    }
+    free(reply);
+}
+
+static PacketResponseNG* take_oldest(void) {
+    PacketResponseNG* reply = frame_context.cache[frame_context.tail];
+    frame_context.tail = (uint8_t)((frame_context.tail + 1U) % PM3_RESPONSE_CACHE_SIZE);
+    return reply;
+}
+
 static bool proxmark5_frame_enqueue(PacketResponseNG* packet) {
     proxmark5_frame_lock();
 
     uint8_t next_head = (uint8_t)((frame_context.head + 1U) % PM3_RESPONSE_CACHE_SIZE);
-    if(next_head == frame_context.tail) {
+    PacketResponseNG* slot = next_head == frame_context.tail ? NULL : reserve_reply();
+    if(!slot) {
         FURI_LOG_W(PROXMARK5_LOG_TAG, "Packet cache overflow, dropping oldest entry");
-        frame_context.tail = (uint8_t)((frame_context.tail + 1U) % PM3_RESPONSE_CACHE_SIZE);
+        slot = take_oldest();
     }
 
-    frame_context.cache[frame_context.head] = *packet;
+    *slot = *packet;
+    frame_context.cache[frame_context.head] = slot;
     frame_context.head = next_head;
 
     proxmark5_frame_unlock();
@@ -370,6 +403,7 @@ void proxmark5_frame_init(void) {
 }
 
 void proxmark5_frame_deinit(void) {
+    proxmark5_frame_reset();
     if(frame_context.mutex) {
         FuriMutex* mutex = frame_context.mutex;
         frame_context.mutex = NULL;
@@ -414,8 +448,9 @@ void proxmark5_frame_end_operation(void) {
 
 void proxmark5_frame_reset(void) {
     proxmark5_frame_lock();
-    frame_context.head = 0;
-    frame_context.tail = 0;
+    while(frame_context.head != frame_context.tail) {
+        release_reply(take_oldest());
+    }
     proxmark5_frame_unlock();
 }
 
@@ -448,8 +483,9 @@ bool proxmark5_frame_pop(PacketResponseNG* packet) {
         return false;
     }
 
-    *packet = frame_context.cache[frame_context.tail];
-    frame_context.tail = (uint8_t)((frame_context.tail + 1U) % PM3_RESPONSE_CACHE_SIZE);
+    PacketResponseNG* reply = take_oldest();
+    *packet = *reply;
+    release_reply(reply);
 
     proxmark5_frame_unlock();
     return true;
@@ -483,14 +519,15 @@ bool proxmark5_frame_take_by_cmd(uint16_t cmd, PacketResponseNG* packet) {
     bool found = false;
 
     while(read_idx != frame_context.head) {
-        PacketResponseNG* current = &frame_context.cache[read_idx];
+        PacketResponseNG* current = frame_context.cache[read_idx];
 
         if(!found && current->cmd == cmd) {
             *packet = *current;
+            release_reply(current);
             found = true;
         } else {
             if(write_idx != read_idx) {
-                frame_context.cache[write_idx] = *current;
+                frame_context.cache[write_idx] = current;
             }
             write_idx = (uint8_t)((write_idx + 1U) % PM3_RESPONSE_CACHE_SIZE);
         }

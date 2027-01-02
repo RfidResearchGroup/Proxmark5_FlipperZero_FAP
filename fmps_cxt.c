@@ -172,6 +172,7 @@ static uint32_t read_hf14a_page_previous_callback(void* context) {
 
 static void fmps_cxt_tick(void* context) {
     Proxmark5App* app = context;
+    waveform_page_tick(app->waveform_page);
     read_hitag2_page_tick(app->read_hitag2_page);
     read_hf14a_page_tick(app->read_hf14a_page);
     antenna_check_page_tick(app->antenna_check_page);
