@@ -1,6 +1,8 @@
 #include <dialogs/dialogs.h>
 #include <furi.h>
 #include <flipper_format/flipper_format.h>
+#include <flipper_format/flipper_format_i.h>
+#include <toolbox/stream/file_stream.h>
 #include <proxmark5_icons.h>
 #include <storage/storage.h>
 #include <string.h>
@@ -120,43 +122,56 @@ void saved_ntag21x_save(const Ntag21xPages* pages) {
     furi_record_close(RECORD_DIALOGS);
 }
 
-static bool read_native(Storage* storage, const char* path, Ntag21xPages* pages) {
-    FileInfo info;
-    if(storage_common_stat(storage, path, &info) != FSE_OK || info.size > 8192U) return false;
-
-    FlipperFormat* file = flipper_format_file_alloc(storage);
-    FuriString* value = furi_string_alloc();
+static const char* read_native_pages(FlipperFormat* file, FuriString* value, Ntag21xPages* pages) {
     uint32_t version, total, read;
     uint8_t uid[NTAG21X_UID_BYTES];
-    bool loaded =
-        flipper_format_file_open_existing(file, path) &&
-        flipper_format_read_header(file, value, &version) && version == 4 &&
-        furi_string_equal(value, "Flipper NFC device") &&
-        flipper_format_read_string(file, "Device type", value) &&
-        furi_string_equal(value, "NTAG/Ultralight") &&
-        flipper_format_read_hex(file, "UID", uid, sizeof(uid)) &&
-        flipper_format_read_string(file, "NTAG/Ultralight type", value) &&
-        flipper_format_read_hex(file, "Mifare version", pages->version, sizeof(pages->version));
-    const Ntag21xModel* model = loaded ? ntag21x_model_for_version(pages->version) : NULL;
-    loaded = model && furi_string_equal(value, model->name) &&
-             flipper_format_read_uint32(file, "Pages total", &total, 1) &&
-             total == model->total_pages &&
-             flipper_format_read_uint32(file, "Pages read", &read, 1) &&
-             read >= model->read_pages && read <= total;
-    for(unsigned page = 0; loaded && page < model->read_pages; page++) {
+    if(!flipper_format_read_header(file, value, &version)) return "Invalid NFC\nheader";
+    if(!furi_string_equal(value, "Flipper NFC device") || version != 4)
+        return "Need Flipper\nNFC v4";
+    if(!flipper_format_read_string(file, "Device type", value)) return "Missing\ndevice type";
+    if(!furi_string_equal(value, "NTAG/Ultralight")) return "Not an NTAG\nfile";
+    if(!flipper_format_read_hex(file, "UID", uid, sizeof(uid)) ||
+       !flipper_format_read_string(file, "NTAG/Ultralight type", value) ||
+       !flipper_format_read_hex(file, "Mifare version", pages->version, sizeof(pages->version)))
+        return "Invalid NTAG\nheader";
+
+    const Ntag21xModel* model = ntag21x_model_for_version(pages->version);
+    if(!model) return "Unsupported\nNTAG model";
+    if(!furi_string_equal(value, model->name)) return "NTAG model\nmismatch";
+    if(!flipper_format_read_uint32(file, "Pages total", &total, 1) ||
+       !flipper_format_read_uint32(file, "Pages read", &read, 1))
+        return "Missing\npage count";
+    if(total != model->total_pages || read > total) return "Invalid\npage count";
+    if(read < model->read_pages) return "Incomplete\nNTAG dump";
+    for(unsigned page = 0; page < model->read_pages; page++) {
         char key[16];
         snprintf(key, sizeof(key), "Page %u", page);
-        loaded = flipper_format_read_hex(
-            file, key, pages->bytes + page * NTAG21X_PAGE_BYTES, NTAG21X_PAGE_BYTES);
+        if(!flipper_format_read_hex(
+               file, key, pages->bytes + page * NTAG21X_PAGE_BYTES, NTAG21X_PAGE_BYTES))
+            return "Missing or\ninvalid page";
     }
-    if(loaded) {
-        uint8_t memory_uid[NTAG21X_UID_BYTES];
-        ntag21x_pages_uid(pages, memory_uid);
-        loaded = ntag21x_pages_valid(pages) && memcmp(uid, memory_uid, sizeof(uid)) == 0;
+    uint8_t memory_uid[NTAG21X_UID_BYTES];
+    ntag21x_pages_uid(pages, memory_uid);
+    if(!ntag21x_pages_valid(pages) || memcmp(uid, memory_uid, sizeof(uid)))
+        return "Invalid NTAG\nUID";
+    return NULL;
+}
+
+static const char* read_native(Storage* storage, const char* path, Ntag21xPages* pages) {
+    FileInfo info;
+    const char* error = "Cannot read\nNFC file";
+    if(storage_common_stat(storage, path, &info) != FSE_OK) return error;
+    if(info.size > 8192U) return "NFC file\ntoo large";
+
+    FlipperFormat* file = flipper_format_file_alloc(storage);
+    if(flipper_format_file_open_existing(file, path)) {
+        FuriString* value = furi_string_alloc();
+        const char* result = read_native_pages(file, value, pages);
+        if(file_stream_get_error(flipper_format_get_raw_stream(file)) == FSE_OK) error = result;
+        furi_string_free(value);
     }
-    furi_string_free(value);
     flipper_format_free(file);
-    return loaded;
+    return error;
 }
 
 bool saved_ntag21x_browse(Ntag21xPages* pages, bool native) {
@@ -176,8 +191,11 @@ bool saved_ntag21x_browse(Ntag21xPages* pages, bool native) {
         if(dialog_file_browser_show(dialogs, selected, dir, &options)) {
             const char* path = furi_string_get_cstr(selected);
             memset(pages, 0, sizeof(*pages));
-            loaded = native ? read_native(storage, path, pages) : read_dump(storage, path, pages);
-            if(!loaded) dialog_message_show_storage_error(dialogs, "Invalid NTAG file");
+            const char* error = native ? read_native(storage, path, pages) :
+                                read_dump(storage, path, pages) ? NULL :
+                                                                  "Invalid\nNTAG dump";
+            loaded = !error;
+            if(error) dialog_message_show_storage_error(dialogs, error);
         }
         furi_string_free(selected);
         furi_string_free(dir);
